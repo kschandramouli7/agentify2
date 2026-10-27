@@ -18,6 +18,48 @@ metadata:
     eks.amazonaws.com/role-arn: "REPLACE_WITH_TERRAFORM_OUTPUT_agent_irsa_role_arn"
 
 ---
+# Read-only self-diagnostics in the Hub's OWN namespace. live_diagnostics.py's
+# local path (live_list_pods/live_get_pod_logs/live_get_events/
+# live_describe_pod, used whenever a live_* tool call omits cluster_id) takes
+# an arbitrary namespace argument and was only ever granted RBAC for
+# "payments" (infra/kubernetes/payments-test/serviceaccounts.yaml's
+# agent-live-diagnostics Role, same verb set, copied here) — nothing ever
+# granted it for "agentify" itself, so a question like "what's running in
+# the agentify namespace" 403s. No placeholders in this block (unlike the
+# Deployment below), so this Role/RoleBinding is safe to `kubectl apply -f`
+# directly for an immediate fix; it still deploys normally through
+# 02-deploy.yml on the next regular deploy too.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agent-self-diagnostics
+  namespace: agentify
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-self-diagnostics
+  namespace: agentify
+subjects:
+- kind: ServiceAccount
+  name: agentify-agent
+  namespace: agentify
+roleRef:
+  kind: Role
+  name: agent-self-diagnostics
+  apiGroup: rbac.authorization.k8s.io
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
