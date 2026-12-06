@@ -59,3 +59,8 @@ temp/
 # ...but project-level skills are shared config and should be versioned
 !.claude/skills/
 !.claude/skills/**
+
+# graphify's generated knowledge graph — regenerated per-machine via
+# `graphify update .`, never committed (large, rewritten whole on every
+# build; the skill itself IS tracked, above, since it's config not output)
+graphify-out/
