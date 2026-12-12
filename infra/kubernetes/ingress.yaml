@@ -20,15 +20,17 @@ metadata:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/healthcheck-path: /health
-    # Dev: HTTP only — HTTPS requires an ACM certificate + domain.
-    # To enable HTTPS: request a cert in ACM, uncomment and fill the lines below,
-    # then restore listen-ports to '[{"HTTP":80},{"HTTPS":443}]' and add ssl-redirect.
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+    # HTTPS via ACM cert for api.agentify-io.dev (ADR 0045 follow-up;
+    # infra/terraform/aws/domain.tf). Cert ARN is stable across terraform
+    # applies (DNS-validated, not re-issued), so it's pinned here rather than
+    # templated — re-run `terraform output acm_certificate_arn` if it's ever
+    # replaced.
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     # Raise ALB idle timeout above backend WriteTimeout (180s) so Opus calls
     # don't get cut off by the ALB before the backend finishes writing.
     alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
-    # alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:ap-southeast-2:175920682311:certificate/...
-    # alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:ap-southeast-2:637423369012:certificate/92de37a9-84a3-4f6a-ab82-3ef928fdcc33
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
 spec:
   rules:
   - http:

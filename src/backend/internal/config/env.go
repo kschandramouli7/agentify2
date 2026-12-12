@@ -80,6 +80,15 @@ type Config struct {
 	SecurityVerifierURL                  string // empty = dispatch fails closed to "failed", never silently skipped
 	SecurityVerifierToken                string
 
+	// Blanket middleware-layer bearer check (ADR 0045 follow-up — closes the
+	// gap eval_query.go's checkEvalAuth comment flagged and deliberately
+	// deferred: "there is no authentication at the middleware or route
+	// layer... a larger decision than this endpoint should make"). Required
+	// for the AgentCore Gateway's outbound auth to the backend ALB, which is
+	// now internet-facing with a real domain. An unset token FAILS CLOSED
+	// outside dev, same convention as RemediationAuthToken/EvalAuthToken.
+	GatewayAuthToken string
+
 	// Integration.Token Secrets Manager mode (ADR 0025). Empty (default)
 	// keeps every existing deployment's plaintext-token behavior unchanged;
 	// setting this to e.g. "agentify/dev/integrations" stores new/updated
@@ -142,6 +151,8 @@ func LoadFromEnv() (*Config, error) {
 		SecurityEngagementAuthToken:          getEnv("SECURITY_ENGAGEMENT_AUTH_TOKEN", ""),
 		SecurityVerifierURL:                  getEnv("SECURITY_VERIFIER_URL", ""),
 		SecurityVerifierToken:                getEnv("SECURITY_VERIFIER_TOKEN", ""),
+
+		GatewayAuthToken: getEnv("GATEWAY_AUTH_TOKEN", ""),
 
 		IntegrationSecretsPrefix: getEnv("INTEGRATION_SECRETS_PREFIX", ""),
 	}

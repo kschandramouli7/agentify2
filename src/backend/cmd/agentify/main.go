@@ -264,6 +264,9 @@ func main() {
 	// Version-pinned evaluation endpoint (ADR 0030). Set after construction
 	// because NewHandler already takes sixteen parameters.
 	handler.SetEvalAuthToken(cfg.EvalAuthToken, cfg.Env)
+	// Blanket middleware-layer auth (ADR 0045 follow-up — see
+	// middleware.go's checkGatewayAuth doc comment for why).
+	handler.SetGatewayAuthToken(cfg.GatewayAuthToken, cfg.Env)
 
 	// Proactive investigation loop (spec 009). Opt-in: requires INVESTIGATION_ENABLED
 	// and a webhook URL; otherwise the loop never starts.

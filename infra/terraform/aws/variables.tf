@@ -66,16 +66,11 @@ variable "vpc_cidr" {
   default = "10.0.0.0/16"
 }
 
-variable "anthropic_api_key" {
-  type        = string
-  sensitive   = true
-  description = "Anthropic API key stored in Secrets Manager. Pass via TF_VAR_anthropic_api_key env var — never hardcode."
-}
-
 variable "github_token" {
   type        = string
+  default     = ""
   sensitive   = true
-  description = "GitHub PAT with repo+secrets scope. Used to set GitHub Actions secrets from Terraform outputs. Pass via TF_VAR_github_token."
+  description = "GitHub PAT with repo+secrets scope, consumed only by github_secrets.tf.disabled's provider \"github\" block (currently disabled — corporate proxy blocks its binary download; see backend.tf). Defaults empty so `terraform apply` never prompts for it while that file stays disabled; pass via TF_VAR_github_token only if/when it's re-enabled."
 }
 
 variable "github_repo" {
@@ -136,6 +131,39 @@ variable "enable_log_platform_test" {
   type        = bool
   default     = false
   description = "Provisions the Fargate profile + Firehose + OpenSearch test log pipeline (ADR 0021). Keep false except during an active test session."
+}
+
+# ── ALB TLS (ADR 0045 follow-up; parked HTTPS decision) ──────────────────────
+# var.domain_name was already registered directly via the Route53 console
+# (agentify.io hit Route53's UnsupportedTLD error — .io registration is
+# currently unavailable there — so agentify-io.dev was registered manually
+# instead). Terraform only looks up the zone that registration auto-created
+# and provisions the ACM cert + DNS record on top of it; it never registers
+# or purchases a domain itself. Off by default — flipping manage_domain to
+# true makes `terraform apply` request a real ACM certificate and create a
+# DNS record (no direct cost, but a real change against the live zone).
+variable "manage_domain" {
+  type        = bool
+  default     = false
+  description = "Set true to provision the ACM cert + DNS record needed for the ALB's HTTPS listener, against the already-registered var.domain_name."
+}
+
+variable "domain_name" {
+  type        = string
+  default     = "agentify-io.dev"
+  description = "Already-registered apex domain to carve api_subdomain's HTTPS record from."
+}
+
+variable "api_subdomain" {
+  type        = string
+  default     = "api"
+  description = "Subdomain label the ALB's HTTPS record is created under, e.g. \"api\" -> api.agentify-io.dev. Kept separate from the apex so the apex stays free for a future marketing/docs site."
+}
+
+variable "alb_dns_name" {
+  type        = string
+  default     = ""
+  description = "DNS name of the existing agentify ALB (infra/kubernetes/ingress.yaml), e.g. from `kubectl get ingress agentify -n agentify -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'`. The ALB is created by the in-cluster AWS Load Balancer Controller from the Ingress manifest, not by Terraform, so it can't be referenced directly — must be supplied once the Ingress exists. Required (non-empty) when manage_domain = true."
 }
 
 # Single source of truth for every cluster onboarded to the shared log

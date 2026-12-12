@@ -441,6 +441,10 @@ resource "aws_glue_catalog_table" "logs" {
 resource "aws_athena_workgroup" "logs" {
   count = var.enable_log_platform_test ? 1 : 0
   name  = "${local.name}-log-test"
+  # Without this, `terraform destroy`/toggling enable_log_platform_test back
+  # to false fails with "WorkGroup ... is not empty" the moment any query has
+  # ever run against it — AWS refuses DeleteWorkGroup unless told to recurse.
+  force_destroy = true
 
   configuration {
     enforce_workgroup_configuration = true

@@ -51,17 +51,11 @@ jobs:
       - name: Terraform init
         working-directory: infra/terraform/aws
         run: terraform init
-        env:
-          TF_VAR_anthropic_api_key: "placeholder"  # init doesn't evaluate variables; kept for parity with other workflows
-          TF_VAR_github_token: "unused"
 
       - name: Run onboarding script
         run: |
           chmod +x scripts/onboard_cluster_logging.sh
           scripts/onboard_cluster_logging.sh "${{ github.event.inputs.cluster_key }}"
-        env:
-          TF_VAR_anthropic_api_key: "placeholder"
-          TF_VAR_github_token: "unused"
 
       - name: Verify
         # Reads the same `clusters` Terraform output the onboarding script used

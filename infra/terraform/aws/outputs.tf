@@ -47,6 +47,17 @@ output "agent_irsa_role_arn" {
   value = module.agent_irsa.iam_role_arn
 }
 
+# ── ALB TLS (ADR 0045 follow-up) ─────────────────────────────────────────────
+output "acm_certificate_arn" {
+  value       = try(aws_acm_certificate_validation.api[0].certificate_arn, null)
+  description = "Null until manage_domain = true and apply has completed. Paste into infra/kubernetes/ingress.yaml's commented-out alb.ingress.kubernetes.io/certificate-arn annotation, then uncomment the HTTPS listen-port/ssl-redirect/ssl-policy lines there — do this only after this output is non-null."
+}
+
+output "domain_hosted_zone_id" {
+  value       = try(data.aws_route53_zone.agentify[0].zone_id, null)
+  description = "Hosted zone Route53 Domains auto-created when agentify-io.dev was registered."
+}
+
 # ── P15 test log-platform (ADR 0021) ─────────────────────────────────────────
 output "clusters" {
   value       = local.log_platform_clusters

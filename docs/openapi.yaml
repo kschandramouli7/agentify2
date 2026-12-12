@@ -1,0 +1,1210 @@
+openapi: 3.0.3
+info:
+  title: agentify Backend API
+  description: >-
+    The agentify Hub backend (Go, net/http) — see src/backend/internal/api/router.go
+    for the authoritative route list this file mirrors. Written for the AWS
+    Bedrock AgentCore Gateway's `http` target type (ADR 0045): the Gateway
+    turns every operation below into an MCP tool, callable from a terminal or
+    IDE's MCP client once authenticated via the Gateway's own IAM/SigV4
+    inbound auth. This file documents the FULL API surface, including
+    admin/write/approval actions — see ADR 0045's amendment for why that scope
+    was chosen deliberately, and context-mesh/decisions/0045-agentcore-gateway-then-runtime.md
+    for the backend-auth hardening that went with it (middleware.go's
+    checkGatewayAuth).
+  version: "1.0.0"
+servers:
+  - url: https://api.agentify-io.dev
+    description: Production-equivalent dev ALB, fronted by TLS (infra/terraform/aws/domain.tf)
+
+security:
+  - GatewayAuth: []
+
+components:
+  securitySchemes:
+    GatewayAuth:
+      type: http
+      scheme: bearer
+      description: >-
+        GATEWAY_AUTH_TOKEN (middleware.go's checkGatewayAuth) — the Gateway
+        Target's outbound auth presents this on every call. Also accepts a
+        valid per-tenant CollectorToken (ADR 0022), so real fleet collectors
+        are unaffected.
+    RemediationAuth:
+      type: http
+      scheme: bearer
+      description: REMEDIATION_AUTH_TOKEN — separate credential, checked in-handler (remediation.go).
+    SecurityEngagementAuth:
+      type: http
+      scheme: bearer
+      description: SECURITY_ENGAGEMENT_AUTH_TOKEN — separate credential, checked in-handler (security_engagements.go).
+    EvalAuth:
+      type: http
+      scheme: bearer
+      description: EVAL_AUTH_TOKEN — separate credential, checked in-handler (eval_query.go).
+
+  schemas:
+    ToolCallInfo:
+      type: object
+      properties:
+        name: { type: string }
+        arguments: { type: object, additionalProperties: true }
+
+    QueryRequest:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string }
+        context: { type: object, additionalProperties: true }
+
+    QueryResponse:
+      type: object
+      properties:
+        answer: { type: string }
+        status: { type: string }
+        confidence: { type: number, format: double }
+        sources: { type: array, items: { type: string } }
+        trace_id: { type: string }
+        tool_calls: { type: array, items: { $ref: "#/components/schemas/ToolCallInfo" } }
+        details: { type: object, additionalProperties: true }
+        intent: { type: string }
+        tier: { type: string }
+
+    EvalQueryRequest:
+      allOf:
+        - $ref: "#/components/schemas/QueryRequest"
+        - type: object
+          properties:
+            prompt_name: { type: string, description: "Required when pinning a version — scopes the pin to one prompt, e.g. k8fy/diagnose." }
+            prompt_label: { type: string }
+            prompt_version: { type: integer }
+
+    AgentFetchRequest:
+      type: object
+      description: Agent tool callback — lets the Python agent fetch pod data mid-reasoning-loop.
+      properties:
+        query: { type: object, additionalProperties: true }
+
+    ChatMessage:
+      type: object
+      properties:
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+
+    CreateChatSessionRequest:
+      type: object
+      properties:
+        title: { type: string }
+
+    ChatSessionResponse:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SendChatMessageRequest:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        context: { type: object, additionalProperties: true }
+
+    LiveToolCallRequest:
+      type: object
+      required: [tool]
+      properties:
+        tool: { type: string, description: 'e.g. "live_describe_pod", "live_get_certificates"' }
+        arguments: { type: object, additionalProperties: true }
+
+    LiveToolCallResponse:
+      type: object
+      properties:
+        tool: { type: string }
+        data: { type: object, additionalProperties: true }
+
+    IntegrationCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        namespaces: { type: array, items: { type: string } }
+        token: { type: string, description: "Outbound adapter credential." }
+        collector_token: { type: string, description: "Discovery collector's inbound push credential (ADR 0022)." }
+
+    IntegrationUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        namespaces: { type: array, items: { type: string } }
+        status: { type: string }
+        token: { type: string, description: "Empty keeps the existing token." }
+        collector_token: { type: string, description: "Empty keeps the existing collector token." }
+
+    IntegrationResponse:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        namespaces: { type: array, items: { type: string } }
+        status: { type: string }
+        has_token: { type: boolean }
+        has_collector_token: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    TraceResponse:
+      type: object
+      properties:
+        id: { type: string }
+        trace_id: { type: string }
+        question: { type: string }
+        intent: { type: string }
+        namespace: { type: string }
+        tier: { type: string }
+        status: { type: string }
+        confidence: { type: number, format: double }
+        sources: { type: array, items: { type: string } }
+        tool_calls: { type: array, items: { type: string } }
+        latency_ms: { type: integer, format: int64 }
+        started_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        estimated_cost_usd: { type: number, format: double }
+        prompt_name: { type: string }
+        prompt_version: { type: integer, nullable: true }
+        session_id: { type: string }
+        is_eval: { type: boolean }
+
+    MetricsSummaryResponse:
+      type: object
+      properties:
+        total_queries: { type: integer, format: int64 }
+        last_24h_count: { type: integer, format: int64 }
+        queries_by_tier: { type: object, additionalProperties: { type: integer } }
+        queries_by_status: { type: object, additionalProperties: { type: integer } }
+        queries_by_intent: { type: object, additionalProperties: { type: integer } }
+        avg_agent_latency_ms: { type: number, format: double }
+        p95_agent_latency_ms: { type: number, format: double }
+        collected_at: { type: string, format: date-time }
+
+    PricingEntry:
+      type: object
+      description: "$/MTok rate for one model, shown in the UI and used for trace cost estimates."
+      additionalProperties: true
+
+    IncidentRespondRequest:
+      type: object
+      description: Propose-only (ADR 0020 Use Cases 1+2) — nothing executes without a separate admin approve call.
+      additionalProperties: true
+
+    RemediationProposalResponse:
+      type: object
+      properties:
+        id: { type: string }
+        trace_id: { type: string }
+        use_case: { type: string }
+        namespace: { type: string }
+        service: { type: string }
+        proposed_action: { type: string }
+        action_params: { type: object, additionalProperties: true }
+        analysis: { type: object, additionalProperties: true }
+        status: { type: string, enum: [pending, approved, rejected, expired, executing, completed, failed] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time, nullable: true }
+        decided_by: { type: string }
+        executed_at: { type: string, format: date-time, nullable: true }
+        result: { type: object, additionalProperties: true }
+        error: { type: string }
+
+    SecurityEngagementResponse:
+      type: object
+      description: Same propose/approve-reject shape as RemediationProposalResponse, dispatched to the isolated agentify-security-verifier service.
+      additionalProperties: true
+
+    ServiceDependencyUpsertRequest:
+      type: object
+      required: [namespace, from_service, to_service]
+      properties:
+        namespace: { type: string }
+        from_service: { type: string }
+        to_service: { type: string }
+        cluster_id: { type: string, description: "Trusted-internal-caller override — a real collector's own CollectorToken-derived clusterID always wins (ADR 0029)." }
+        target_kind: { type: string, enum: ["", service, cross_namespace, external, cross_cluster] }
+        port: { type: integer }
+        outcome: { type: string }
+        path: { type: string }
+        caller_pod: { type: string }
+        match_kind: { type: string, enum: ["", qualified, bare] }
+        source: { type: string, enum: ["", live, glue, agent_skill] }
+        target_cluster_id: { type: string }
+
+    ServiceLabelUpsertRequest:
+      type: object
+      required: [namespace, service, label_key, label_value]
+      properties:
+        namespace: { type: string }
+        service: { type: string }
+        cluster_id: { type: string }
+        label_key: { type: string }
+        label_value: { type: string }
+
+    ScanCoverageServiceStat:
+      type: object
+      additionalProperties: true
+
+    ScanCoverageUpsertRequest:
+      type: object
+      required: [namespace, services]
+      properties:
+        namespace: { type: string }
+        cluster_id: { type: string }
+        services: { type: array, items: { $ref: "#/components/schemas/ScanCoverageServiceStat" } }
+
+    SecurityFindingUpsertEntry:
+      type: object
+      additionalProperties: true
+
+    SecurityFindingsUpsertRequest:
+      type: object
+      required: [namespace, findings]
+      description: >-
+        Batched per namespace — a scan produces one report per namespace, not
+        one per finding. An empty findings array is meaningful (this
+        namespace passed every check this cycle), never a no-op.
+      properties:
+        namespace: { type: string }
+        cluster_id: { type: string }
+        findings: { type: array, items: { $ref: "#/components/schemas/SecurityFindingUpsertEntry" } }
+
+    ServicePort:
+      type: object
+      properties:
+        name: { type: string }
+        port: { type: integer }
+        protocol: { type: string }
+
+    ServiceInventoryEntry:
+      type: object
+      properties:
+        name: { type: string }
+        selector: { type: object, additionalProperties: { type: string } }
+        service_type: { type: string }
+        ports: { type: array, items: { $ref: "#/components/schemas/ServicePort" } }
+        workload_kind: { type: string }
+        replicas_desired: { type: integer }
+        replicas_ready: { type: integer }
+        image: { type: string }
+        schedule: { type: string }
+        expected_failure_reason: { type: string }
+
+    NamespaceInventory:
+      type: object
+      properties:
+        name: { type: string }
+        services: { type: array, items: { $ref: "#/components/schemas/ServiceInventoryEntry" } }
+
+    ClusterInventoryUpsertRequest:
+      type: object
+      description: Fleet collector's live namespace+service inventory push (ADR 0022/ADR 0023). Requires a real collector credential — no default-tenant fallback.
+      properties:
+        namespaces: { type: array, items: { $ref: "#/components/schemas/NamespaceInventory" } }
+
+    IngressEndpointEntry:
+      type: object
+      additionalProperties: true
+
+    ClusterIngressUpsertRequest:
+      type: object
+      properties:
+        entries: { type: array, items: { $ref: "#/components/schemas/IngressEndpointEntry" } }
+
+    ClusterIngressListResponse:
+      type: object
+      properties:
+        entries: { type: array, items: { $ref: "#/components/schemas/IngressEndpointEntry" } }
+
+    ClusterHealthUpsertRequest:
+      type: object
+      required: [k8s_version, pods_total, pods_ready]
+      properties:
+        k8s_version: { type: string }
+        pods_total: { type: integer }
+        pods_ready: { type: integer }
+        platform: { type: string, enum: ["", openshift, eks, gke] }
+
+    ClusterHealthSnapshotEntry:
+      type: object
+      properties:
+        cluster_id: { type: string }
+        k8s_version: { type: string }
+        pods_total: { type: integer }
+        pods_ready: { type: integer }
+        updated_at: { type: string, format: date-time }
+        platform: { type: string }
+
+    ClusterHealthListResponse:
+      type: object
+      properties:
+        snapshots: { type: array, items: { $ref: "#/components/schemas/ClusterHealthSnapshotEntry" } }
+
+    LiveFetchRequest:
+      type: object
+      required: [cluster_id, tool]
+      description: Relays one on-demand live-diagnostic call to a specific fleet cluster's already-connected collector (ROADMAP P18 use case #9).
+      properties:
+        cluster_id: { type: string }
+        tool: { type: string, enum: [live_describe_pod, live_get_certificates] }
+        args: { type: object, additionalProperties: true }
+
+    ResolveClusterResponse:
+      type: object
+      additionalProperties: true
+
+    ClusterServiceSelectorsResponse:
+      type: object
+      additionalProperties: true
+
+    ServiceLabelsLookupResponse:
+      type: object
+      additionalProperties: true
+
+    CertRenewRequest:
+      type: object
+      required: [namespace, service]
+      properties:
+        namespace: { type: string, description: 'e.g. "payments"' }
+        service: { type: string, description: 'e.g. "payment"' }
+
+    CertRenewResponse:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, error] }
+        message: { type: string }
+        serial: { type: string }
+        ttl: { type: string }
+        k8s_secret_updated: { type: boolean }
+        k8s_secret: { type: string }
+        expires_at: { type: string }
+        days_until_expiry: { type: integer }
+        dns_names: { type: array, items: { type: string } }
+        trace_id: { type: string }
+
+    ErrorResponse:
+      type: object
+      properties:
+        error: { type: string }
+
+    IngressLookupResponse:
+      type: object
+      description: >-
+        Which cluster(s), if any, front this hostname with an
+        Ingress/Route — fleet-wide, tenant-scoped. Excludes the calling
+        cluster's own id (a self-loop, not a cross-cluster signal).
+      properties:
+        cluster_ids: { type: array, items: { type: string } }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credential
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Service health check
+      description: >-
+        Returns 503 when Postgres is configured but not yet reachable, so the
+        K8s readiness probe and ALB health check hold traffic until the DB
+        connection is healthy. Not authenticated — the ALB/K8s probes call
+        this with no Authorization header.
+      tags: [Health]
+      security: []
+      responses:
+        "200": { description: Healthy }
+        "503": { description: "Degraded — Postgres unreachable" }
+
+  /api/ingest:
+    post:
+      operationId: ingestEvent
+      summary: Ingest a canonical event
+      description: For adapters to send mined cluster data into the mesh. CollectorToken via Bearer header; an absent credential defaults to the default tenant (ADR 0024/0027).
+      tags: [Ingestion]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "204": { description: Accepted }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/query:
+    post:
+      operationId: query
+      summary: Ask a natural-language ops question (Tier 1/2 routing)
+      description: The main ops-dashboard entry point — deterministic fast path for health/cert/readiness questions, Claude-powered diagnosis otherwise.
+      tags: [Query]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QueryRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryResponse" }
+
+  /api/agent/fetch:
+    post:
+      operationId: agentFetch
+      summary: Agent tool callback — fetch pod data mid-reasoning-loop
+      tags: [Query]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentFetchRequest" }
+      responses:
+        "200": { description: OK }
+
+  /admin/eval/query:
+    post:
+      operationId: evalQuery
+      summary: Answer a query using a pinned prompt version (ADR 0030)
+      description: Bearer-authenticated mirror of /api/query — lets the prompt-promotion gate validate a candidate version before promoting it.
+      tags: [Admin - Eval]
+      security: [{ EvalAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvalQueryRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { description: "Endpoint disabled — EVAL_AUTH_TOKEN not configured outside dev" }
+
+  /admin/traces:
+    get:
+      operationId: listTraces
+      summary: List query history traces
+      tags: [Admin - Traces]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/TraceResponse" } }
+
+  /admin/traces/{id}:
+    get:
+      operationId: getTrace
+      summary: Get one query history trace
+      tags: [Admin - Traces]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TraceResponse" }
+        "404": { description: Not found }
+
+  /admin/metrics/summary:
+    get:
+      operationId: getMetricsSummary
+      summary: Query-volume and latency summary
+      tags: [Admin - Traces]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsSummaryResponse" }
+
+  /admin/integrations:
+    get:
+      operationId: listIntegrations
+      summary: List onboarded cluster/tenant integrations
+      tags: [Admin - Integrations]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/IntegrationResponse" } }
+    post:
+      operationId: createIntegration
+      summary: Onboard a new cluster/tenant integration
+      tags: [Admin - Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntegrationCreateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationResponse" }
+
+  /admin/integrations/{id}:
+    get:
+      operationId: getIntegration
+      summary: Get one integration
+      tags: [Admin - Integrations]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationResponse" }
+        "404": { description: Not found }
+    put:
+      operationId: updateIntegration
+      summary: Update an integration's mutable fields
+      tags: [Admin - Integrations]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntegrationUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationResponse" }
+    delete:
+      operationId: deleteIntegration
+      summary: Remove an integration
+      tags: [Admin - Integrations]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+
+  /admin/pods:
+    get:
+      operationId: listPodRegistry
+      summary: List the pod registry (observability)
+      tags: [Admin - Pod Registry]
+      responses:
+        "200": { description: OK }
+
+  /admin/pods/get:
+    get:
+      operationId: getPodRegistryEntry
+      summary: Get one pod registry entry
+      tags: [Admin - Pod Registry]
+      parameters:
+        - { name: id, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /admin/tracked:
+    get:
+      operationId: listTrackedEntities
+      summary: List tracked namespace/service pairs (powers frontend autocomplete)
+      tags: [Admin]
+      responses:
+        "200": { description: OK }
+
+  /admin/ingress-lookup:
+    get:
+      operationId: ingressLookup
+      summary: Look up an ingress endpoint
+      tags: [Admin]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngressLookupResponse" }
+
+  /admin/sync:
+    post:
+      operationId: syncNamespaces
+      summary: Discover namespaces/services from the adapter (live K8s list)
+      tags: [Admin]
+      responses:
+        "200": { description: OK }
+    get:
+      operationId: syncNamespacesGet
+      summary: Same as POST — also allowed via GET for CronJob curl
+      tags: [Admin]
+      responses:
+        "200": { description: OK }
+
+  /api/chat/sessions:
+    post:
+      operationId: createChatSession
+      summary: Start a new multi-turn chat session
+      tags: [Chat]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateChatSessionRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatSessionResponse" }
+    get:
+      operationId: listChatSessions
+      summary: List chat sessions
+      tags: [Chat]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ChatSessionResponse" } }
+
+  /api/chat/sessions/{id}:
+    get:
+      operationId: getChatSession
+      summary: Get one chat session with its message history
+      tags: [Chat]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatSessionResponse" }
+    delete:
+      operationId: deleteChatSession
+      summary: Delete a chat session
+      tags: [Chat]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+
+  /api/chat/sessions/{id}/messages:
+    post:
+      operationId: sendChatMessage
+      summary: Send a message in an existing chat session
+      description: Multi-turn conversational debugging — the agent answers with the session's full prior context.
+      tags: [Chat]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendChatMessageRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueryResponse" }
+
+  /api/live-query:
+    post:
+      operationId: liveToolCall
+      summary: Directly invoke a live-diagnostics tool (no LLM call)
+      description: Used by the Chat UI's "Run" buttons on a recommended action — e.g. live_describe_pod, live_get_certificates.
+      tags: [Chat]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LiveToolCallRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LiveToolCallResponse" }
+
+  /admin/pricing:
+    get:
+      operationId: listPricing
+      summary: List model $/MTok pricing rates
+      tags: [Admin - Pricing]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PricingEntry" } }
+    put:
+      operationId: upsertPricingPut
+      summary: Create or update a model's pricing rate
+      tags: [Admin - Pricing]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PricingEntry" }
+      responses:
+        "200": { description: OK }
+    post:
+      operationId: upsertPricingPost
+      summary: Same as PUT — accepted on POST too
+      tags: [Admin - Pricing]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PricingEntry" }
+      responses:
+        "200": { description: OK }
+
+  /api/incidents/similar:
+    get:
+      operationId: similarIncidents
+      summary: Semantic-memory retrieval of similar past incidents
+      description: Called by the Python agent's get_similar_incidents tool (P8).
+      tags: [Incidents]
+      parameters:
+        - { name: namespace, in: query, schema: { type: string } }
+        - { name: query, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /api/incidents/respond:
+    post:
+      operationId: respondToIncident
+      summary: Propose a remediation action for an incident (propose-only)
+      description: Nothing executes without a separate POST /admin/remediation/{id}/approve call (ADR 0020 Use Cases 1+2).
+      tags: [Incidents]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentRespondRequest" }
+      responses:
+        "201":
+          description: Proposal created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemediationProposalResponse" }
+
+  /admin/remediation:
+    get:
+      operationId: listRemediationProposals
+      summary: List remediation proposals
+      tags: [Remediation]
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/RemediationProposalResponse" } }
+
+  /admin/remediation/{id}:
+    get:
+      operationId: getRemediationProposal
+      summary: Get one remediation proposal
+      tags: [Remediation]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemediationProposalResponse" }
+
+  /admin/remediation/{id}/approve:
+    post:
+      operationId: approveRemediation
+      summary: Approve a remediation proposal — the explicit human-confirmation step
+      description: No remediation action executes without this call. Separate REMEDIATION_AUTH_TOKEN credential, not the blanket GatewayAuth, so an authorized external service (Slack interactivity, PagerDuty webhook) can call it directly.
+      tags: [Remediation]
+      security: [{ RemediationAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Approved (and executed, or queued for execution) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: "Already decided (idempotent)" }
+        "410": { description: Proposal expired }
+
+  /admin/remediation/{id}/reject:
+    post:
+      operationId: rejectRemediation
+      summary: Reject a remediation proposal — terminal, never executes
+      tags: [Remediation]
+      security: [{ RemediationAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Rejected }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/service-dependencies:
+    post:
+      operationId: upsertServiceDependency
+      summary: Record one mined from->to service-call edge (evidence)
+      description: Best-effort — a failure here never surfaces as a diagnosis error. See k8fy/service_topology.py.
+      tags: [Service Dependencies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceDependencyUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+    get:
+      operationId: listServiceDependencies
+      summary: List a namespace's known dependency edges
+      description: Called by DiagnoseSkill's prefetch and the get_service_dependencies chat tool.
+      tags: [Service Dependencies]
+      parameters:
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /api/service-dependencies-for-services:
+    get:
+      operationId: serviceDependenciesForServices
+      summary: Dependency graph scoped to a given service set
+      tags: [Service Dependencies]
+      parameters:
+        - { name: services, in: query, schema: { type: array, items: { type: string } }, style: form, explode: true }
+      responses:
+        "200": { description: OK }
+
+  /api/service-labels:
+    post:
+      operationId: upsertServiceLabel
+      summary: Record one (service, label_key) -> label_value observation
+      description: ROADMAP P32, ADR 0043. Called by every miner that already resolves from_service.
+      tags: [Service Labels]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceLabelUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+    get:
+      operationId: lookupServiceLabels
+      summary: Look up which services carry a given label
+      description: Called by the lookup_services_by_label chat tool.
+      tags: [Service Labels]
+      parameters:
+        - { name: label_key, in: query, required: true, schema: { type: string } }
+        - { name: label_value, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceLabelsLookupResponse" }
+
+  /api/scan-coverage:
+    post:
+      operationId: upsertScanCoverage
+      summary: Record one scan cycle's coverage accounting for a namespace
+      description: The denominator for evidence_count (ROADMAP P27 phase 1).
+      tags: [Scan Coverage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScanCoverageUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+    get:
+      operationId: listScanCoverage
+      summary: List scan coverage for a namespace
+      tags: [Scan Coverage]
+      parameters:
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /api/cold-services:
+    get:
+      operationId: listColdServices
+      summary: List services with no recent scan coverage
+      tags: [Scan Coverage]
+      responses:
+        "200": { description: OK }
+
+  /api/cross-cluster-pairs:
+    get:
+      operationId: listCrossClusterPairs
+      summary: List known cross-cluster call pairs
+      description: ROADMAP P31 phase 1 (ADR 0037).
+      tags: [Service Dependencies]
+      responses:
+        "200": { description: OK }
+
+  /api/security-findings:
+    post:
+      operationId: upsertSecurityFindings
+      summary: Record one scan cycle's complete security finding set for a namespace
+      description: ROADMAP P30 phase 1, ADR 0033. An empty findings array is meaningful — it resolves stale findings from a previous cycle.
+      tags: [Security]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecurityFindingsUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+    get:
+      operationId: listSecurityFindings
+      summary: List security findings for a namespace
+      tags: [Security]
+      parameters:
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /api/cluster-inventory:
+    post:
+      operationId: upsertClusterInventory
+      summary: Fleet collector's live namespace+service inventory push
+      description: ADR 0022/ADR 0023. Auto-populates Integration.Namespaces and the cluster_services registry. Requires a real collector credential — no default-tenant fallback.
+      tags: [Cluster Inventory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterInventoryUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/cluster-ingress:
+    post:
+      operationId: upsertClusterIngress
+      summary: Fleet collector's entry-point mapping push
+      description: Ingress/Gateway+HTTPRoute/OpenShift Route (ROADMAP P18 use case #3).
+      tags: [Cluster Ingress]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterIngressUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+    get:
+      operationId: listClusterIngress
+      summary: List entry-point mappings
+      tags: [Cluster Ingress]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterIngressListResponse" }
+
+  /api/cluster-health:
+    post:
+      operationId: upsertClusterHealth
+      summary: Fleet collector's health/version snapshot push
+      description: ROADMAP P18 use case #5. Requires a real collector credential — no default-tenant fallback.
+      tags: [Cluster Health]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterHealthUpsertRequest" }
+      responses:
+        "204": { description: Recorded }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    get:
+      operationId: listClusterHealth
+      summary: "Fleet-wide current health/version picture"
+      tags: [Cluster Health]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterHealthListResponse" }
+
+  /api/collector/connect:
+    get:
+      operationId: collectorConnect
+      summary: Fleet collector's persistent outbound WebSocket connection
+      description: ADR 0022 Decision #7 / ROADMAP P18 use case #9. Upgrades to a WebSocket — not a typical request/response call.
+      tags: [Collector]
+      responses:
+        "101": { description: Switching Protocols (WebSocket upgrade) }
+
+  /api/live-fetch:
+    post:
+      operationId: liveFetch
+      summary: Relay an on-demand live-diagnostic call to a specific fleet cluster
+      description: Called by the Python agent over the collector's already-connected WebSocket (ROADMAP P18 use case #9).
+      tags: [Collector]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LiveFetchRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+
+  /api/resolve-cluster:
+    get:
+      operationId: resolveCluster
+      summary: Which fleet cluster(s) run this (namespace, service)?
+      description: ROADMAP P16 / ADR 0023, read from the cluster_services registry.
+      tags: [Cluster Inventory]
+      parameters:
+        - { name: namespace, in: query, required: true, schema: { type: string } }
+        - { name: service, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResolveClusterResponse" }
+
+  /api/cluster-service-selectors:
+    get:
+      operationId: clusterServiceSelectors
+      summary: One cluster's Service->selector map
+      description: ADR 0029, consulted by the Glue-based dependency miner (no live cluster access of its own).
+      tags: [Cluster Inventory]
+      parameters:
+        - { name: cluster_id, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterServiceSelectorsResponse" }
+
+  /api/service-profiles:
+    get:
+      operationId: listServiceProfiles
+      summary: "What each service IS, for the architecture view"
+      description: ROADMAP P22. Namespace-scoped and cluster-agnostic.
+      tags: [Service Dependencies]
+      parameters:
+        - { name: namespace, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /api/service-health:
+    get:
+      operationId: listServiceHealth
+      summary: Live per-service pod state
+      description: ROADMAP P22. Finer granularity than GET /api/cluster-health (one row per cluster).
+      tags: [Cluster Health]
+      parameters:
+        - { name: namespace, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK }
+
+  /admin/certs/renew:
+    post:
+      operationId: renewCertificate
+      summary: On-demand TLS certificate renewal
+      description: >-
+        Issues from Vault PKI and updates the K8s Secret directly — executes
+        immediately, unlike the remediation/security-engagement propose-approve
+        flows. Gated by GatewayAuth (the blanket middleware check) now; had no
+        auth at all before ADR 0045's follow-up hardening.
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CertRenewRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CertRenewResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/security-engagements:
+    post:
+      operationId: createSecurityEngagement
+      summary: Propose an active-verification engagement
+      description: ROADMAP P30 phases 2-4, ADR 0033. Propose-only — dispatches to agentify-security-verifier only after approval.
+      tags: [Security]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityEngagementResponse" }
+    get:
+      operationId: listSecurityEngagements
+      summary: List active-verification engagements
+      tags: [Security]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/SecurityEngagementResponse" } }
+
+  /admin/security-engagements/{id}:
+    get:
+      operationId: getSecurityEngagement
+      summary: Get one active-verification engagement
+      tags: [Security]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityEngagementResponse" }
+
+  /admin/security-engagements/{id}/approve:
+    post:
+      operationId: approveSecurityEngagement
+      summary: Approve an active-verification engagement — the human-confirmation step
+      description: Separate SECURITY_ENGAGEMENT_AUTH_TOKEN credential, same shape as remediation approve.
+      tags: [Security]
+      security: [{ SecurityEngagementAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Approved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/security-engagements/{id}/reject:
+    post:
+      operationId: rejectSecurityEngagement
+      summary: Reject an active-verification engagement — terminal
+      tags: [Security]
+      security: [{ SecurityEngagementAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Rejected }
+        "401": { $ref: "#/components/responses/Unauthorized" }

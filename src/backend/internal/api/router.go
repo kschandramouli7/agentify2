@@ -161,6 +161,6 @@ func NewRouter(h *Handler, logger *slog.Logger) http.Handler {
 	// goes through the middleware-wrapped API mux.
 	root := http.NewServeMux()
 	root.Handle("GET /metrics", telemetry.MetricsHandler())
-	root.Handle("/", NewMiddleware(mux, logger))
+	root.Handle("/", NewMiddleware(mux, logger, h))
 	return root
 }

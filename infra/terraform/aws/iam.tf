@@ -32,6 +32,7 @@ resource "aws_iam_policy" "backend_secrets" {
         Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
         Resource = [
           aws_secretsmanager_secret.db.arn,
+          aws_secretsmanager_secret.gateway_auth.arn,
         ]
       },
       # Integration.Token secrets (ADR 0025): one dynamic, per-row secret per

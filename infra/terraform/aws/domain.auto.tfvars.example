@@ -1,0 +1,17 @@
+# Template for domain.tf's variables. Copy this file to a name ending in
+# ".auto.tfvars" (e.g. domain.auto.tfvars) in this same directory — that
+# filename pattern is gitignored (see .gitignore: *.auto.tfvars).
+#
+# agentify-io.dev was already registered manually via the Route53 console
+# (agentify.io hit Route53's UnsupportedTLD error, so .io was dropped in
+# favor of .dev). manage_domain stays false until you're ready for
+# `terraform apply` to request the ACM cert and create the DNS record
+# against that already-registered domain's zone.
+
+manage_domain = false
+
+domain_name   = "agentify-io.dev"
+api_subdomain = "api"
+
+# From: kubectl get ingress agentify -n agentify -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+alb_dns_name = "REPLACE_ME-xxxxxxxxxx.ap-southeast-2.elb.amazonaws.com"

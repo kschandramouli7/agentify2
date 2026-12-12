@@ -47,17 +47,11 @@ jobs:
       - name: Terraform init
         working-directory: infra/terraform/aws
         run: terraform init
-        env:
-          TF_VAR_anthropic_api_key: "placeholder"  # init doesn't evaluate variables; kept for parity with other workflows
-          TF_VAR_github_token: "unused"
 
       - name: Run mirror script
         run: |
           chmod +x scripts/mirror_base_images.sh
           scripts/mirror_base_images.sh
-        env:
-          TF_VAR_anthropic_api_key: "placeholder"
-          TF_VAR_github_token: "unused"
 
       - name: Verify
         run: |

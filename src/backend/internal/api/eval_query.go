@@ -64,6 +64,27 @@ func (h *Handler) SetEvalAuthToken(token, env string) {
 	}
 }
 
+// SetGatewayAuthToken configures the blanket middleware-layer bearer token
+// (middleware.go's checkGatewayAuth) and the environment that decides what an
+// EMPTY token means. Same post-construction setter pattern as
+// SetEvalAuthToken above, for the same reason (NewHandler already takes
+// sixteen parameters).
+func (h *Handler) SetGatewayAuthToken(token, env string) {
+	h.gatewayAuthToken = token
+	h.gatewayEnv = strings.ToLower(strings.TrimSpace(env))
+
+	switch {
+	case token != "":
+		// configured; nothing to say
+	case h.gatewayEnv == "dev" || h.gatewayEnv == "":
+		h.logger.Warn("GATEWAY_AUTH_TOKEN not set — every non-exempt route is OPEN " +
+			"(no blanket auth at the middleware layer). Allowed because ENV is dev")
+	default:
+		h.logger.Error("GATEWAY_AUTH_TOKEN not set — every non-exempt route returns 401 "+
+			"because ENV is not dev. Set GATEWAY_AUTH_TOKEN to allow traffic", "env", h.gatewayEnv)
+	}
+}
+
 // checkEvalAuth authorises POST /admin/eval/query.
 //
 // An explicit in-handler check, mirroring checkRemediationAuth: an /admin/

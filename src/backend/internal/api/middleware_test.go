@@ -32,7 +32,7 @@ func TestStatusRecorderSupportsHijack(t *testing.T) {
 	})
 
 	logger := slog.New(slog.DiscardHandler)
-	srv := httptest.NewServer(NewMiddleware(handler, logger))
+	srv := httptest.NewServer(NewMiddleware(handler, logger, &Handler{logger: logger}))
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL)

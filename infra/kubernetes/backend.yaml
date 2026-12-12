@@ -151,6 +151,29 @@ spec:
               name: agentify-security-engagement-secret
               key: auth-token
               optional: true  # absent secret -> empty token -> fails closed outside dev, not a crash
+        # Blanket middleware-layer bearer check (ADR 0045 follow-up —
+        # middleware.go's checkGatewayAuth). Required now that the ALB is
+        # internet-facing behind a real domain (infra/terraform/aws/domain.tf)
+        # and about to take traffic from the AgentCore Gateway's outbound
+        # call. Same value as infra/terraform/aws/secrets.tf's
+        # agentify/dev/gateway-auth secret — the Gateway Target reads that
+        # secret directly; this K8s Secret is a manual mirror for the pod
+        # (same split as REMEDIATION_AUTH_TOKEN/EVAL_AUTH_TOKEN above, no ASCP
+        # wired up for any of these three yet):
+        #   aws secretsmanager get-secret-value --secret-id agentify/dev/gateway-auth \
+        #     --query SecretString --output text
+        #   kubectl create secret generic agentify-gateway-secret \
+        #     -n agentify --from-literal=auth-token="<value from above>"
+        #
+        # An unset token FAILS CLOSED outside dev (ENV=prod below), same
+        # convention as REMEDIATION_AUTH_TOKEN/EVAL_AUTH_TOKEN — not a crash,
+        # every non-exempt route just returns 401 until the secret is created.
+        - name: GATEWAY_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: agentify-gateway-secret
+              key: auth-token
+              optional: true
         # Where the isolated executor lives (infra/kubernetes/security-verifier.yaml)
         # — agentify-agent has no route here at all, only this backend does.
         - name: SECURITY_VERIFIER_URL
