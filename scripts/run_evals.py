@@ -183,7 +183,7 @@ def _ask(session, backend_url: str, item_input: dict, *, prompt_name: str = "",
     try:
         http_resp = session.post(
             url, json=body,
-            headers=_eval_auth_headers() if pinned else None,
+            headers=_eval_auth_headers() if pinned else _gateway_auth_headers(),
             timeout=90,   # Tier-2 Opus calls can take 30-90s
         )
         http_resp.raise_for_status()
@@ -201,6 +201,16 @@ def _eval_auth_headers() -> dict:
     set is valid rather than an error.
     """
     token = os.environ.get("EVAL_AUTH_TOKEN", "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _gateway_auth_headers() -> dict:
+    """Bearer header for /api/query, which the blanket gateway-auth middleware
+    now guards (ADR 0045 follow-up — checkGatewayAuth). GATEWAY_AUTH_TOKEN must
+    match the backend's. Absent means dev (open), same convention as
+    _eval_auth_headers above.
+    """
+    token = os.environ.get("GATEWAY_AUTH_TOKEN", "")
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
@@ -340,7 +350,7 @@ def run_evals(
             http_resp = session.post(
                 url,
                 json=query_body,
-                headers=_eval_auth_headers() if pinned else None,
+                headers=_eval_auth_headers() if pinned else _gateway_auth_headers(),
                 timeout=90,   # Tier-2 Opus calls can take 30-90s
             )
             http_resp.raise_for_status()

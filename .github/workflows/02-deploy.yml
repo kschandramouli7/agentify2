@@ -528,7 +528,8 @@ jobs:
           SYNCED=false
           for i in 1 2 3 4 5 6; do
             sleep 5
-            if curl -sf -X POST http://localhost:18080/admin/sync > /dev/null 2>&1; then
+            if curl -sf -X POST http://localhost:18080/admin/sync \
+              -H "Authorization: Bearer $GATEWAY_AUTH_TOKEN" > /dev/null 2>&1; then
               echo "Namespace sync succeeded on attempt $i"
               SYNCED=true
               break
@@ -537,6 +538,8 @@ jobs:
           done
           kill $PF_PID 2>/dev/null || true
           $SYNCED || echo "Warning: namespace sync did not complete — autocomplete may be empty until agentify-discovery's next inventory push"
+        env:
+          GATEWAY_AUTH_TOKEN: ${{ secrets.GATEWAY_AUTH_TOKEN }}
 
       - name: Run eval regression suite
         # Runs the k8fy-regression Langfuse dataset against the freshly deployed
@@ -589,6 +592,7 @@ jobs:
           LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
           LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+          GATEWAY_AUTH_TOKEN: ${{ secrets.GATEWAY_AUTH_TOKEN }}
 
       - name: Verify prompt provenance on traces
         # Asserts that gap B/C plumbing is live: a Tier-2 answer must record WHICH
@@ -615,10 +619,13 @@ jobs:
           # (ADR 0006), makes zero LLM calls, and correctly records no prompt.
           curl -sS -X POST http://localhost:18080/api/query \
             -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer $GATEWAY_AUTH_TOKEN" \
             -d '{"question":"why is payment-worker crashing?","context":{"namespace":"payments","service":"payment-worker"}}' \
             -o /tmp/provenance_query.json || true
 
-          curl -sS http://localhost:18080/admin/traces -o /tmp/traces.json || true
+          curl -sS http://localhost:18080/admin/traces \
+            -H "Authorization: Bearer $GATEWAY_AUTH_TOKEN" \
+            -o /tmp/traces.json || true
           kill $PF_PID 2>/dev/null || true
 
           python3 - <<'EOF'
@@ -666,6 +673,8 @@ jobs:
           else:
               print(f"OK — provenance recorded: {name} v{version}")
           EOF
+        env:
+          GATEWAY_AUTH_TOKEN: ${{ secrets.GATEWAY_AUTH_TOKEN }}
 
       - name: Validate Voyage AI + semantic memory
         # Smoke-tests the full P8 pipeline: embed endpoint availability,
@@ -693,6 +702,7 @@ jobs:
           echo "=== Tier-1 health check (fast path) ==="
           HEALTH=$(curl -sf --max-time 10 http://localhost:18080/api/query \
             -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $GATEWAY_AUTH_TOKEN" \
             -d '{"question":"is payment-api healthy?","context":{"namespace":"payments","service":"payment-api"}}' \
             2>/dev/null || echo '{}')
           TIER=$(echo "$HEALTH" | python3 -c "import sys,json; print(json.load(sys.stdin).get('tier','?'))" 2>/dev/null || echo ?)
@@ -702,6 +712,7 @@ jobs:
           echo "=== Tier-2 diagnose + embed goroutine check ==="
           DIAGNOSE=$(curl -sf --max-time 120 http://localhost:18080/api/query \
             -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $GATEWAY_AUTH_TOKEN" \
             -d '{"question":"why is payment-worker crashing?","context":{"namespace":"payments","service":"payment-worker"}}' \
             2>/dev/null || echo '{}')
           DTIER=$(echo "$DIAGNOSE"    | python3 -c "import sys,json; print(json.load(sys.stdin).get('tier','?'))" 2>/dev/null || echo ?)
@@ -720,6 +731,8 @@ jobs:
 
           kill $PF_PID 2>/dev/null || true
           echo "=== Semantic memory validation complete ==="
+        env:
+          GATEWAY_AUTH_TOKEN: ${{ secrets.GATEWAY_AUTH_TOKEN }}
 
       - name: Debug pod state (always runs — helps diagnose failures)
         if: always()
