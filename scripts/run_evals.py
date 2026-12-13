@@ -189,7 +189,14 @@ def _ask(session, backend_url: str, item_input: dict, *, prompt_name: str = "",
         http_resp.raise_for_status()
         result = http_resp.json()
     except Exception as exc:
-        result = {"error": str(exc), "status": "error", "answer": ""}
+        # raise_for_status()'s message is just "<code> Client Error: <reason> for
+        # url: ...", with no body — indistinguishable between "no credential sent"
+        # (checkGatewayAuth) and "credential sent but unrecognized"
+        # (resolveTenantContext/errInvalidCredential). Append the body so a 401
+        # here says which one without needing to reproduce it by hand.
+        body_text = getattr(getattr(exc, "response", None), "text", "")
+        detail = f"{exc} | body: {body_text[:300]}" if body_text else str(exc)
+        result = {"error": detail, "status": "error", "answer": ""}
     return result, (time.time() - t0) * 1000
 
 
@@ -356,8 +363,13 @@ def run_evals(
             http_resp.raise_for_status()
             result = http_resp.json()
         except Exception as exc:
-            result = {"error": str(exc), "status": "error", "answer": ""}
-            print(f"  FAIL {item_id}  HTTP error: {exc}")
+            # See _ask()'s matching comment: the body distinguishes "no
+            # credential" from "credential sent but unrecognized" on a 401,
+            # which the bare raise_for_status() message can't.
+            body_text = getattr(getattr(exc, "response", None), "text", "")
+            detail = f"{exc} | body: {body_text[:300]}" if body_text else str(exc)
+            result = {"error": detail, "status": "error", "answer": ""}
+            print(f"  FAIL {item_id}  HTTP error: {detail}")
 
         latency_ms = (time.time() - t0) * 1000
         # Prefer the agentify trace_id — it links to the Query History entry.
