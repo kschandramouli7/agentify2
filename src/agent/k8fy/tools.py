@@ -587,7 +587,8 @@ async def _get_similar_incidents(
     url = f"{backend_url.rstrip('/')}/api/incidents/similar?{qs}"
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(url)
+            from config.settings import gateway_auth_headers
+            resp = await client.get(url, headers=gateway_auth_headers())
             if resp.status_code == 200:
                 incidents = resp.json()
                 if not incidents:
@@ -605,11 +606,16 @@ async def _remote_live_fetch(backend_url: str, cluster_id: str, tool_name: str, 
     is passed through as-is minus `cluster_id` itself (the collector's
     live_tools.dispatch doesn't need to see its own routing key).
     """
+    from config.settings import gateway_auth_headers
+
     args = {k: v for k, v in arguments.items() if k != "cluster_id"}
     url = f"{backend_url.rstrip('/')}/api/live-fetch"
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json={"cluster_id": cluster_id, "tool": tool_name, "args": args})
+            resp = await client.post(
+                url, json={"cluster_id": cluster_id, "tool": tool_name, "args": args},
+                headers=gateway_auth_headers(),
+            )
         if resp.status_code != 200:
             return {"error": f"live-fetch to cluster {cluster_id} failed ({resp.status_code}): {resp.text[:300]}"}
         return resp.json()
@@ -822,12 +828,14 @@ async def process_tool_call(
             backend_url=backend_url,
         )
 
+    from config.settings import gateway_auth_headers
+
     url = f"{backend_url.rstrip('/')}/api/agent/fetch"
     payload = {"tool": tool_name, "args": arguments}
 
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, json=payload, headers=gateway_auth_headers())
             resp.raise_for_status()
             body = resp.json()
     except httpx.HTTPError as exc:

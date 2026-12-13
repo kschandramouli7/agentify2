@@ -102,6 +102,18 @@ spec:
           value: "ap-southeast-2"
         - name: BACKEND_URL
           value: "http://agentify-backend:8080"
+        # checkGatewayAuth (ADR 0045 follow-up, backend middleware.go) now
+        # gates every non-exempt backend route, including this pod's own
+        # internal calls (dependency miner, service topology, live-fetch) —
+        # must match backend.yaml's GATEWAY_AUTH_TOKEN exactly. optional:
+        # true so an unset secret degrades to the backend's own dev/open
+        # fallback instead of crashing this pod.
+        - name: GATEWAY_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: agentify-gateway-secret
+              key: auth-token
+              optional: true
         # Log platform (Glue/Athena, ADR 0021) — get_logs() (k8fy/log_router.py)
         # tries this first for every namespace, falling back to the live
         # cluster on empty results or errors; no per-namespace registry, just

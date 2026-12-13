@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import boto3
 import httpx
 
+from config.settings import gateway_auth_headers
+
 from k8fy.service_topology import extract_service_calls
 
 logger = logging.getLogger(__name__)
@@ -159,7 +161,9 @@ async def _fetch_registered_clusters(backend_url: str) -> List[Dict[str, Any]]:
     cycle just mines nothing this time, not a crash."""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(f"{backend_url.rstrip('/')}/admin/integrations")
+            resp = await client.get(
+                f"{backend_url.rstrip('/')}/admin/integrations", headers=gateway_auth_headers(),
+            )
             resp.raise_for_status()
             return resp.json() or []
     except (httpx.HTTPError, ValueError) as e:
@@ -176,6 +180,7 @@ async def _fetch_selectors(backend_url: str, cluster_id: str, namespace: str) ->
             resp = await client.get(
                 f"{backend_url.rstrip('/')}/api/cluster-service-selectors",
                 params={"cluster_id": cluster_id, "namespace": namespace},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             return resp.json().get("selectors", {}) or {}
@@ -228,6 +233,7 @@ async def _push_edge(
                     "match_kind": match_kind or "",
                     "source": source or "",
                 },
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
     except httpx.HTTPError as e:
@@ -267,6 +273,7 @@ async def _push_service_labels(
                         "label_key": key,
                         "label_value": value,
                     },
+                    headers=gateway_auth_headers(),
                 )
                 resp.raise_for_status()
         except httpx.HTTPError as e:

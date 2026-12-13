@@ -178,6 +178,14 @@ class Settings(BaseSettings):
     # Backend service (for the agent's tool callbacks)
     backend_url: str = "http://localhost:8080"
 
+    # Bearer token for the agent's own calls back to the backend (dependency
+    # miner, service topology, live-fetch tool calls). checkGatewayAuth
+    # (ADR 0045 follow-up, backend/internal/api/middleware.go) now gates every
+    # non-exempt backend route, including these internal ones — must match
+    # the backend's GATEWAY_AUTH_TOKEN exactly. Empty means dev/open, same
+    # fail-open-only-outside-prod convention as the backend's own check.
+    gateway_auth_token: str = Field(default="", validation_alias=AliasChoices("GATEWAY_AUTH_TOKEN"))
+
     # Log platform (Glue/Athena test harness, ADR 0021) — empty means unconfigured,
     # log_router.get_logs() then always uses the live cluster. See infra/kubernetes/agent.yaml.
     athena_workgroup: str = Field(default="", validation_alias=AliasChoices("ATHENA_WORKGROUP"))
@@ -354,3 +362,12 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Get application settings."""
     return Settings()
+
+
+def gateway_auth_headers() -> dict:
+    """Bearer header for the agent's internal calls back to the backend.
+
+    See Settings.gateway_auth_token above for why this exists.
+    """
+    token = get_settings().gateway_auth_token
+    return {"Authorization": f"Bearer {token}"} if token else {}

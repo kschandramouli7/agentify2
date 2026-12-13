@@ -31,6 +31,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import httpx
 
+from config.settings import gateway_auth_headers
+
 logger = logging.getLogger(__name__)
 
 # <label>.<label> optionally followed by the K8s in-cluster DNS suffix.
@@ -398,6 +400,7 @@ async def resolve_cross_cluster_target(
             resp = await client.get(
                 f"{backend_url.rstrip('/')}/admin/ingress-lookup",
                 params={"host": host, "kinds": ",".join(kinds)},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             cluster_ids = (resp.json() or {}).get("cluster_ids") or []
@@ -418,7 +421,7 @@ async def fetch_tracked_pairs(backend_url: str) -> List[str]:
     """
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{backend_url.rstrip('/')}/admin/tracked")
+            resp = await client.get(f"{backend_url.rstrip('/')}/admin/tracked", headers=gateway_auth_headers())
             resp.raise_for_status()
             return resp.json() or []
     except (httpx.HTTPError, ValueError) as e:
@@ -435,7 +438,7 @@ async def get_known_services(namespace: str, backend_url: str) -> Set[str]:
     """
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{backend_url.rstrip('/')}/admin/tracked")
+            resp = await client.get(f"{backend_url.rstrip('/')}/admin/tracked", headers=gateway_auth_headers())
             resp.raise_for_status()
             entries: List[str] = resp.json() or []
     except (httpx.HTTPError, ValueError) as e:
@@ -500,6 +503,7 @@ async def upsert_service_dependency(
                     "match_kind": match_kind or "",
                     "source": source or "",
                 },
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
     except httpx.HTTPError as e:
@@ -514,7 +518,8 @@ async def fetch_service_dependencies(namespace: str, backend_url: str) -> List[D
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(
-                f"{backend_url.rstrip('/')}/api/service-dependencies", params={"namespace": namespace}
+                f"{backend_url.rstrip('/')}/api/service-dependencies", params={"namespace": namespace},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             return resp.json() or []
@@ -535,6 +540,7 @@ async def fetch_cold_services(
             resp = await client.get(
                 f"{backend_url.rstrip('/')}/api/cold-services",
                 params={"namespace": namespace, "stale_days": stale_days, "scanned_within_days": scanned_within_days},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             return resp.json() or []
@@ -554,6 +560,7 @@ async def fetch_services_by_label(label_key: str, label_value: str, backend_url:
             resp = await client.get(
                 f"{backend_url.rstrip('/')}/api/service-labels",
                 params={"label_key": label_key, "label_value": label_value},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             return resp.json().get("services", []) or []
@@ -577,6 +584,7 @@ async def fetch_service_dependencies_for_services(
             resp = await client.get(
                 f"{backend_url.rstrip('/')}/api/service-dependencies-for-services",
                 params={"services": json.dumps(services)},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             return resp.json() or []
@@ -598,6 +606,7 @@ async def resolve_service_clusters(namespace: str, service: str, backend_url: st
             resp = await client.get(
                 f"{backend_url.rstrip('/')}/api/resolve-cluster",
                 params={"namespace": namespace, "service": service},
+                headers=gateway_auth_headers(),
             )
             resp.raise_for_status()
             return resp.json().get("cluster_ids", []) or []

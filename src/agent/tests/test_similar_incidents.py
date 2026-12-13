@@ -22,9 +22,10 @@ def _client_factory(transport: httpx.MockTransport):
 
 
 class _FakeSettings:
-    def __init__(self, voyage_api_key="", voyage_model="voyage-3-lite"):
+    def __init__(self, voyage_api_key="", voyage_model="voyage-3-lite", gateway_auth_token=""):
         self.voyage_api_key = voyage_api_key
         self.voyage_model = voyage_model
+        self.gateway_auth_token = gateway_auth_token
 
 
 def _patch_settings(monkeypatch, voyage_api_key=""):
