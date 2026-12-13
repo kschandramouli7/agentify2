@@ -31,6 +31,9 @@ metadata:
     alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
     alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:ap-southeast-2:637423369012:certificate/92de37a9-84a3-4f6a-ab82-3ef928fdcc33
     alb.ingress.kubernetes.io/ssl-redirect: "443"
+    # Without this the ALB's default policy (ELBSecurityPolicy-2016-08) still
+    # permits TLS 1.0/1.1. This is the annotation that actually floors TLS at 1.2.
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
 spec:
   rules:
   - http:
