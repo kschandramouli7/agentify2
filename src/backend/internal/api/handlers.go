@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -2086,6 +2087,16 @@ var errInvalidCredential = errors.New("invalid credential")
 func (h *Handler) resolveTenantContext(r *http.Request) (tenantID, clusterID string, err error) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" {
+		return pgstore.DefaultTenantID, "", nil
+	}
+	// GATEWAY_AUTH_TOKEN (checkGatewayAuth, ADR 0045 follow-up) is a
+	// different credential than a per-tenant CollectorToken -- it says "this
+	// caller may reach the backend at all," not "I am tenant X's collector."
+	// Without this check it falls through to the CollectorToken lookup below,
+	// which has never heard of it and correctly-by-its-own-rules rejects it
+	// as errInvalidCredential, even though checkGatewayAuth already let the
+	// request through. Treat it the same as no credential at all.
+	if h.gatewayAuthToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(h.gatewayAuthToken)) == 1 {
 		return pgstore.DefaultTenantID, "", nil
 	}
 	if h.integrationStore == nil {
